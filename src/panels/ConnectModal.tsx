@@ -4,14 +4,16 @@ import { useEffect, useState } from 'react';
 import { setState } from '../store';
 
 export function ConnectModal() {
-  const [mcpPath, setMcpPath] = useState('/path/to/agentboard/dist-node/mcp.js');
+  const [command, setCommand] = useState(['npx', '-y', '@antipr000/agentboard', 'mcp']);
   const [tab, setTab] = useState<'claude' | 'cursor' | 'codex'>('claude');
-  useEffect(() => { fetch('/api/health').then((r) => r.json()).then((h) => h.mcpPath && setMcpPath(h.mcpPath)); }, []);
+  useEffect(() => { fetch('/api/health').then((r) => r.json()).then((h) => h.mcpCommand && setCommand(h.mcpCommand)); }, []);
 
+  const [cmd, ...args] = command;
+  const shell = command.map((c) => (/^[\w@/.:-]+$/.test(c) ? c : `"${c}"`)).join(' ');
   const snippets = {
-    claude: { file: 'Run in your terminal', code: `claude mcp add agentboard -- node "${mcpPath}"` },
-    cursor: { file: '~/.cursor/mcp.json (or .cursor/mcp.json in a project)', code: JSON.stringify({ mcpServers: { agentboard: { command: 'node', args: [mcpPath] } } }, null, 2) },
-    codex: { file: '~/.codex/config.toml', code: `[mcp_servers.agentboard]\ncommand = "node"\nargs = ["${mcpPath}"]` },
+    claude: { file: 'Run in your terminal', code: `claude mcp add agentboard --scope user -- ${shell}` },
+    cursor: { file: '~/.cursor/mcp.json (or .cursor/mcp.json in a project)', code: JSON.stringify({ mcpServers: { agentboard: { command: cmd, args } } }, null, 2) },
+    codex: { file: '~/.codex/config.toml', code: `[mcp_servers.agentboard]\ncommand = "${cmd}"\nargs = ${JSON.stringify(args)}` },
   };
 
   return (

@@ -298,7 +298,10 @@ const getPage = (req: express.Request, res: express.Response): Page | undefined 
 const MCP_PATH = [path.join(here, 'mcp.js'), path.join(here, '../dist-node/mcp.js')].map((p) => path.resolve(p)).find((p) => fs.existsSync(p))
   ?? path.resolve(here, '../dist-node/mcp.js');
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, name: 'agentboard', port: PORT, dataDir: DATA_DIR, mcpPath: MCP_PATH, ui: Boolean(DIST) }));
+// Installed from npm, agents run it by package name; from a checkout, by path.
+const MCP_COMMAND = here.includes(`${path.sep}node_modules${path.sep}`) ? ['npx', '-y', '@antipr000/agentboard', 'mcp'] : ['node', MCP_PATH];
+
+app.get('/api/health', (_req, res) => res.json({ ok: true, name: 'agentboard', port: PORT, dataDir: DATA_DIR, mcpCommand: MCP_COMMAND, ui: Boolean(DIST) }));
 
 app.get('/api/pages', (_req, res) => res.json(metas()));
 
@@ -582,6 +585,10 @@ if (DIST) {
   app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(DIST, 'index.html')));
 }
 
+server.on('error', (e: NodeJS.ErrnoException) => {
+  console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. AgentBoard may already be running at http://localhost:${PORT}; to use another port, set AGENTBOARD_PORT.` : e.message);
+  process.exit(1);
+});
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`AgentBoard running at http://localhost:${PORT}${DIST ? '' : ' (API only; run `npm run dev` for the UI on :5173)'}`);
   console.log(`Boards are saved in ${DATA_DIR}`);

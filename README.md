@@ -10,43 +10,40 @@ The agent reads a page top to bottom with each of your marks listed under the li
 
 ## Run it
 
-```bash
-npm install
-npm run build
-npm start            # http://localhost:7420
-```
+You need Node 22, 24, or 26 and newer.
 
-For development with hot reload: `npm run dev`, then open http://localhost:5173.
+```bash
+npx @antipr000/agentboard             # start it and open the browser
+npx @antipr000/agentboard PLAN.md     # mark up a markdown file
+```
 
 Boards are saved as JSON in `~/.agentboard/pages/` (change it with `AGENTBOARD_DIR`). The port is `AGENTBOARD_PORT` (default 7420). The server only listens on 127.0.0.1.
 
-Run the tests with `npm test`.
-
 ## Connect an agent
 
-Build first (`npm run build`), then register the MCP server. It starts the board server by itself if it isn't running.
+Your agent runs AgentBoard's MCP server, which starts the board by itself if it isn't running.
 
 Claude Code:
 
 ```bash
-claude mcp add agentboard -- node "/absolute/path/to/agentboard/dist-node/mcp.js"
+claude mcp add agentboard --scope user -- npx -y @antipr000/agentboard mcp
 ```
 
 Cursor (`~/.cursor/mcp.json`):
 
 ```json
-{ "mcpServers": { "agentboard": { "command": "node", "args": ["/absolute/path/to/agentboard/dist-node/mcp.js"] } } }
+{ "mcpServers": { "agentboard": { "command": "npx", "args": ["-y", "@antipr000/agentboard", "mcp"] } } }
 ```
 
 Codex (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.agentboard]
-command = "node"
-args = ["/absolute/path/to/agentboard/dist-node/mcp.js"]
+command = "npx"
+args = ["-y", "@antipr000/agentboard", "mcp"]
 ```
 
-The app's **Connect an agent** button shows these with the real path filled in.
+The app's **Connect an agent** button shows these too.
 
 ### Agent tools
 
@@ -114,3 +111,19 @@ After drawing, just type: the text goes under the drawing, and the pen stays sel
 - Dashed arrows are read as dependencies or async calls, not steps in the flow.
 - ⌘Z / ⇧⌘Z undo and redo, ⌘D duplicates, ⌘]/⌘[ change stacking, ⌘ + scroll or pinch zooms, ⇧1 fits the board.
 - Paste mermaid source or markdown to drop it in as a block.
+
+## Develop
+
+```bash
+git clone https://github.com/antipr000/agentboard.git && cd agentboard
+npm install
+npm run dev          # http://localhost:5173, reloads as you edit
+npm test
+npm run build && npm start
+```
+
+To point an agent at your checkout, use `node /path/to/agentboard/dist-node/mcp.js` as the command.
+
+## License
+
+[MIT](LICENSE)

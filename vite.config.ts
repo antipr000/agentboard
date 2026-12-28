@@ -12,5 +12,6 @@ export default defineConfig({
       '/ws': { target: `ws://127.0.0.1:${port}`, ws: true },
     },
   },
-  build: { outDir: 'dist', chunkSizeWarningLimit: 4000 },
+  // The browser bundle contains other people's code, so ship their licenses with it.
+  build: { outDir: 'dist', license: { fileName: 'THIRD_PARTY_LICENSES.md' }, chunkSizeWarningLimit: 4000 },
 });

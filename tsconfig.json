@@ -13,5 +13,5 @@
     "isolatedModules": true,
     "types": ["node"]
   },
-  "include": ["src", "shared", "server", "mcp"]
+  "include": ["src", "shared", "server", "mcp", "cli"]
 }

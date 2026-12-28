@@ -1,0 +1,51 @@
+{
+  "name": "agentboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A local whiteboard you and your coding agent draw on together.",
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c blue,magenta \"tsx watch server/index.ts\" \"vite\"",
+    "build": "vite build && node scripts/build-node.mjs",
+    "start": "node dist-node/server.js",
+    "mcp": "node dist-node/mcp.js",
+    "typecheck": "tsc --noEmit",
+    "test": "concurrently -n markdown,files \"tsx test/markdown.test.ts\" \"tsx test/files.test.ts\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@resvg/resvg-js": "^2.6.2",
+    "@tiptap/core": "^3.35.1",
+    "@tiptap/extension-code": "^3.35.1",
+    "@tiptap/extension-list": "^3.35.1",
+    "@tiptap/extensions": "^3.35.1",
+    "@tiptap/pm": "^3.35.1",
+    "@tiptap/react": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.1",
+    "dompurify": "^3.5.1",
+    "express": "^5.3.0",
+    "lucide": "^1.87.0",
+    "lucide-react": "^1.87.0",
+    "marked": "^18.4.0",
+    "mermaid": "^12.4.1",
+    "nanoid": "^6.0.2",
+    "perfect-freehand": "^1.2.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

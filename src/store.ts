@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { nanoid } from 'nanoid';
 import { contentBounds } from '../shared/geometry';
 import { applyOps, diffOps } from '../shared/ops';
-import type { DocNode, El, Op, Page, PageKind, PageLayout, PageMeta, ServerMsg, Style } from '../shared/types';
+import type { DocNode, El, Layer, Op, Page, PageKind, PageLayout, PageMeta, ServerMsg, Style } from '../shared/types';
 
 export type Tool =
   | 'select' | 'hand' | 'pen' | 'highlighter' | 'eraser'
@@ -30,9 +30,13 @@ export interface State {
   version: number;
   camera: Camera;
   tool: Tool;
+  /** On a page: whether the tools draw on the page itself or annotate on top of it. */
+  layer: Layer;
   selection: string[];
   editingId: string | null;
   pen: { color: string; width: number };
+  /** The pen in annotation mode: red, so notes stand out from the drawing under them. */
+  notePen: { color: string; width: number };
   highlighter: { color: string; width: number };
   connected: boolean;
   agent: AgentState;
@@ -57,9 +61,11 @@ let state: State = {
   version: 0,
   camera: { x: 0, y: 0, z: 1 },
   tool: 'select',
+  layer: 'draw',
   selection: [],
   editingId: null,
   pen: { color: '#1f2937', width: 3 },
+  notePen: { color: '#dc2626', width: 3 },
   highlighter: { color: '#facc15', width: 16 },
   connected: false,
   agent: { waiting: false },
@@ -227,7 +233,7 @@ export async function openPage(id: string, opts: { keepCamera?: boolean } = {}) 
     pageId: id, kind, doc: page.doc ?? null, docRemote: state.docRemote + 1,
     elements: page.elements, version: page.version, camera: kind === 'doc' ? { x: 0, y: 0, z: 1 } : camera,
     selection: switching ? [] : state.selection, editingId: null,
-    tool: switching ? 'select' : state.tool,
+    tool: switching ? 'select' : state.tool, layer: switching ? 'draw' : state.layer,
   });
 }
 
@@ -281,9 +287,9 @@ let transform: ((ops: Op[]) => Op[]) | null = null;
 /** Document pages re-pin every changed element to the text under it before it is applied. */
 export function setOpsTransform(fn: ((ops: Op[]) => Op[]) | null) { transform = fn; }
 
-let onInk: ((ids: string[]) => void) | null = null;
+let onInk: ((ids: string[], replayed: boolean) => void) | null = null;
 /** Document pages make room for drawings: told about every finished local change, including undo. */
-export function setInkListener(fn: ((ids: string[]) => void) | null) { onInk = fn; }
+export function setInkListener(fn: ((ids: string[], replayed: boolean) => void) | null) { onInk = fn; }
 const touched = (ops: Op[]) => ops.flatMap((o) => (o.op === 'upsert' ? [o.element.id] : o.op === 'delete' ? [o.id] : []));
 
 export const isGesturing = () => gestureStart !== null;
@@ -297,7 +303,7 @@ export function commit(ops: Op[]) {
   setState({ elements: after });
   send(state.pageId, ops);
   push(before, after);
-  onInk?.(touched(ops));
+  onInk?.(touched(ops), false);
 }
 
 let gestureStart: El[] | null = null;
@@ -316,7 +322,7 @@ export function endGesture() {
   gestureStart = null;
   if (!start) return;
   push(start, state.elements);
-  onInk?.(touched(diffOps(start, state.elements)));
+  onInk?.(touched(diffOps(start, state.elements)), false);
 }
 
 function replay(from: Entry[], to: Entry[], pick: (e: Entry) => Op[]) {
@@ -325,13 +331,19 @@ function replay(from: Entry[], to: Entry[], pick: (e: Entry) => Op[]) {
   setState({ elements: applyOps(state.elements, pick(entry)), editingId: null });
   send(entry.pageId, pick(entry));
   to.push(entry);
-  onInk?.(touched(pick(entry)));
+  onInk?.(touched(pick(entry)), true);
   const alive = new Set(state.elements.map((e) => e.id));
   setState({ selection: state.selection.filter((id) => alive.has(id)) });
 }
 
 export const undo = () => replay(history.undo, history.redo, (e) => e.undo);
 export const redo = () => replay(history.redo, history.undo, (e) => e.redo);
+
+/** Going back to writing: the pen draws again next time it is picked up. */
+export const selectTool = () => setState({ tool: 'select', layer: 'draw', libraryOpen: false });
+
+/** Switches between drawing on the page and annotating on top of it, picking up the pen if nothing is. */
+export const toggleLayer = (layer: Layer = state.layer === 'note' ? 'draw' : 'note') => setState({ layer, selection: [], tool: state.tool === 'select' ? 'pen' : state.tool });
 
 export const upsert = (els: El[]): Op[] => els.map((element) => ({ op: 'upsert', element: { ...element, updatedAt: Date.now() } }));
 

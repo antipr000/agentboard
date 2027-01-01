@@ -1,18 +1,21 @@
-// A document page: a fixed-width sheet with a text column and margins, and one drawing layer on
-// top of it. Ink is pinned to the text it sits on and follows it as the text changes. Drawings made
-// in empty space get rows of their own, and typing carries on underneath them.
+// A document page: a fixed-width sheet with a text column and margins that you write and draw on.
+// Drawing mode: a drawing owns the lines it's on. Text moves out from under it, and typing carries on
+// below. Annotation mode: marks go on a layer above, pinned to what they're on, and move nothing.
 import type { Editor } from '@tiptap/core';
 import { FileText, Unlink } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { elBounds, toMap } from '../../shared/geometry';
+import { elBounds, pinPoint, toMap, translated } from '../../shared/geometry';
 import { PAPER, type El } from '../../shared/types';
 import { Canvas } from '../canvas/Canvas';
-import { commit, getState, isGesturing, sendLayout, sendRaw, setInkListener, setOpsTransform, setState, updatePage, upsert, useStore } from '../store';
+import { commit, getState, isGesturing, selectTool, sendLayout, sendRaw, setInkListener, setOpsTransform, setState, updatePage, upsert, useStore } from '../store';
 import { anchorFor, attachToText, measure, resolve, toLayout, zoneOf, type Measured } from './anchors';
 import { DocEditor } from './DocEditor';
 import { pageHooks } from './hooks';
-import { claimRow, clusters, cursorAfter, cursorAt, fitRows, restoreRow, topBlocks, type GoneRow } from './room';
+import {
+  addRow, clusters, cursorAfter, cursorAt, fitRows, inMargin, isDrawing, restoreRow, rowFor, rowOf, sketchIds, SPARE, spotFor, topBlocks, union,
+  type GoneRow,
+} from './room';
 
 /** Where typing will go after drawing: the line under a drawing, or back where you were writing. */
 type Next = { after: string } | 'resume';
@@ -22,6 +25,7 @@ export function PageView() {
   const page = useStore((s) => s.pages.find((p) => p.id === s.pageId));
   const elements = useStore((s) => s.elements);
   const tool = useStore((s) => s.tool);
+  const layer = useStore((s) => s.layer);
   const selecting = useStore((s) => s.selection.length > 0 || !!s.editingId);
   const paperRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -33,11 +37,20 @@ export function PageView() {
 
   // Drawing rows and the cursor that follows them.
   const fresh = useRef(new Set<string>());
+  /** Of those, the ones undo or redo brought back. */
+  const replayed = useRef(new Set<string>());
+  /** The drawing being worked on: it keeps spare room under it until you write or click elsewhere. */
+  const active = useRef<string | null>(null);
+  const arranging = useRef(false);
+  /** The pen is down or was a moment ago, so don't offer a cursor yet. */
+  const inking = useRef(false);
   const lastInk = useRef(0);
   /** Rows removed because their ink went away, and which row each piece of ink was last in. */
   const goneRows = useRef(new Map<string, GoneRow>());
   const homes = useRef(new Map<string, { bid: string; dy: number }>());
   const roomTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const ghostTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const tidyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const sliding = useRef<Animation[]>([]);
   const next = useRef<Next | null>(null);
   const wasWriting = useRef(false);
@@ -45,7 +58,7 @@ export function PageView() {
 
   const placeGhost = useCallback(() => {
     const n = next.current, editor = editorRef.current, paper = paperRef.current;
-    if (!n || !editor || !paper) return setGhost(null);
+    if (!n || !editor || !paper || inking.current) return setGhost(null);
     if (n === 'resume') {
       const c = editor.view.coordsAtPos(editor.state.selection.head), o = paper.getBoundingClientRect();
       return setGhost({ x: c.left - o.left, y: c.top - o.top, hint: false });
@@ -53,8 +66,9 @@ export function PageView() {
     const blocks = topBlocks(editor, paper);
     const i = blocks.findIndex((b) => b.bid === n.after);
     if (i === -1) { next.current = null; return setGhost(null); }
-    const line = blocks[i + 1];
-    setGhost({ x: PAPER.margin + 2, y: line?.blank ? line.top + 6 : blocks[i].bottom - 24, hint: true });
+    // Right under the drawing, where the line will be once the spare room closes.
+    const bottom = blocks[i].bottom - (blocks[i].auto && n.after === active.current ? SPARE : 0);
+    setGhost({ x: PAPER.margin + 2, y: bottom + 6, hint: true });
   }, []);
 
   const aim = useCallback((n: Next | null) => { next.current = n; placeGhost(); }, [placeGhost]);
@@ -101,67 +115,130 @@ export function PageView() {
     }
   }, [placeGhost]);
 
-  /** Ink just drawn that isn't on text: in empty space (needs room) or in a drawing that's already there. */
+  /** Ink just drawn on the page itself that hasn't been given its place yet. */
   const waiting = () => {
-    const els = getState().elements, m = measured.current;
-    if (!m) return [];
-    const map = toMap(els);
-    return els.filter((e) => fresh.current.has(e.id) && !e.detached).map((el) => ({ el, zone: zoneOf(el, m, map) })).filter((x) => x.zone.in === 'blank' || x.zone.in === 'sketch');
+    const editor = editorRef.current;
+    if (!editor || !fresh.current.size) return [];
+    const els = getState().elements, map = toMap(els), rows = sketchIds(editor);
+    return els.filter((e) => fresh.current.has(e.id) && !e.detached && isDrawing(e, rows, map));
   };
 
-  /** Give waiting drawings their rows, refit rows whose ink changed, and slide the text to its new place. */
-  const makeRoom = useCallback((follow = true) => {
-    clearTimeout(roomTimer.current);
+  /**
+   * Gives new drawings their own lines, refits the rows of changed ones, and slides the text to its
+   * new place. `quick` runs as soon as the pen lifts and only moves text; anything that would move
+   * the ink itself waits for a pause, so strokes still being added line up.
+   */
+  const makeRoom = useCallback(({ quick = false, follow = true, still = false } = {}) => {
     const editor = editorRef.current, paper = paperRef.current;
     if (!editor || !paper) return;
+    if (!quick) clearTimeout(roomTimer.current);
     // Never move the page under a pen that's down, or while something is being typed into.
-    if (isGesturing() || getState().editingId) { roomTimer.current = setTimeout(() => makeRoom(follow), 300); return; }
+    if (isGesturing() || getState().editingId) {
+      if (!quick) roomTimer.current = setTimeout(() => makeRoom({ follow }), 300);
+      return;
+    }
     settle();
-    measured.current = measure(paper);
+    arranging.current = true;
     const tops = new Map(topBlocks(editor, paper).map((b) => [b.bid, b.top]));
     const inkY = new Map(getState().elements.map((e) => [e.id, e.y]));
-    bringBackRows(editor, paper);
-    const drawn = waiting();
-    let after = drawn.map((x) => (x.zone.in === 'sketch' ? x.zone.id : null)).filter(Boolean).at(-1) ?? null;
+    let placed: string | null = null;
     flushSync(() => {
-      for (const group of clusters(drawn.filter((x) => x.zone.in === 'blank').map((x) => x.el), getState().elements)) {
-        const ids = new Set(group.map((e) => e.id));
-        const live = getState().elements.filter((e) => ids.has(e.id));
-        after = claimRow(editor, paper, live, getState().elements);
-        // The drawing stays exactly where it was drawn: pin it there, then let everything else move.
-        const m = (measured.current = measure(paper));
-        const pinned = live.map((e) => { const free = { ...e, anchor: undefined } as El; return { ...free, anchor: anchorFor(free, m, getState().elements) } as El; });
-        const byId = new Map(pinned.map((e) => [e.id, e]));
-        setState({ elements: getState().elements.map((e) => byId.get(e.id) ?? e) });
-        sendRaw(upsert(pinned));
+      relayout();
+      bringBack(editor);
+      const later = new Set<string>();
+      const put = (group: El[]) => {
+        const map = toMap(getState().elements);
+        const box = union(group.map((e) => elBounds(e, map)));
+        const blocks = topBlocks(editor, paper);
+        const joined = group.map((e) => (e.type === 'connector' ? rowOf(e, map) : undefined)).find(Boolean);
+        const home = group.map((e) => homes.current.get(e.id)?.bid).find(Boolean);
+        const rows = blocks.filter((b) => b.type === 'sketch');
+        const row = rows.find((b) => b.bid === joined) ?? rowFor(box, rows, home ?? active.current);
+        if (!row && inMargin(box)) return;
+        const moves = row ? row.top - box.y > 6 : spotFor(blocks, box).shift > 0;
+        if (quick && moves) return group.forEach((e) => later.add(e.id));
+        const bid = row?.bid ?? addRow(editor, paper, box);
+        pinTo(bid, group, editor, paper);
         relayout();
-      }
-      fresh.current.clear();
-      if (measured.current && fitRows(editor, paper, getState().elements, measured.current, goneRows.current)) relayout();
+        // Moving something already on the page isn't a cue to start writing.
+        if (group.some((e) => !homes.current.has(e.id))) placed = bid;
+      };
+      const map = toMap(getState().elements);
+      const drawn = waiting();
+      const attached = (e: El) => e.type === 'connector' && (!!e.start.elementId || !!e.end.elementId);
+      for (const group of clusters(drawn.filter((e) => !attached(e)), map)) put(group);
+      // Arrows go wherever the shapes they're attached to went.
+      for (const e of drawn.filter(attached)) if (rowOf(e, toMap(getState().elements))) put([e]);
+      fresh.current = later;
+      if (placed && follow) active.current = placed;
+      if (fitRows(editor, paper, getState().elements, active.current, goneRows.current)) relayout();
     });
-    const rows = new Set(topBlocks(editor, paper).filter((b) => b.auto).map((b) => b.bid));
+    arranging.current = false;
+    const map = toMap(getState().elements), rows = sketchIds(editor);
     for (const e of getState().elements) {
       const bid = e.anchor?.blockId;
-      if (bid && rows.has(bid)) homes.current.set(e.id, { bid, dy: e.anchor!.dy });
+      if (bid && rows.has(bid) && isDrawing(e, rows, map)) homes.current.set(e.id, { bid, dy: e.anchor!.dy });
       else homes.current.delete(e.id);
     }
-    slide(editor, paper, tops, inkY);
-    if (after && follow) aim({ after });
-    else placeGhost();
-  }, [aim, placeGhost, relayout]);
+    if (!still) slide(editor, paper, tops, inkY);
+    if (placed && follow) next.current = { after: placed };
+    else if (!quick && follow && !next.current && wasWriting.current) next.current = 'resume';
+    placeGhost();
+  }, [placeGhost, relayout]);
 
-  /** Undo or redo brought ink back whose row is gone: put the row back first, and the ink in it. */
-  function bringBackRows(editor: Editor, paper: HTMLElement) {
-    const home = (e: El) => (e.anchor?.blockId && goneRows.current.has(e.anchor.blockId) ? { bid: e.anchor.blockId, dy: e.anchor.dy } : homes.current.get(e.id));
-    const back = getState().elements.flatMap((e) => { const h = fresh.current.has(e.id) ? home(e) : undefined; return h && goneRows.current.has(h.bid) ? [{ e, h }] : []; });
-    if (!back.length) return;
-    for (const bid of new Set(back.map((x) => x.h.bid))) if (restoreRow(editor, bid, goneRows.current.get(bid)!)) goneRows.current.delete(bid);
-    const fixed = new Map(back.filter((x) => !goneRows.current.has(x.h.bid)).map(({ e, h }) => [e.id, { ...e, anchor: { blockId: h.bid, dy: h.dy } } as El]));
-    measured.current = measure(paper);
-    flushSync(() => setState({ elements: getState().elements.map((e) => fixed.get(e.id) ?? e) }));
-    relayout();
-    fixed.forEach((_, id) => moved.current.add(id));
+  /** Makes marks part of the drawing in a row, moving the whole drawing down if they stick out above it. */
+  function pinTo(bid: string, group: El[], editor: Editor, paper: HTMLElement) {
+    const row = topBlocks(editor, paper).find((b) => b.bid === bid)!;
+    const els = getState().elements, map = toMap(els), ids = new Set(group.map((e) => e.id));
+    const top = union(group.map((e) => elBounds(e, map))).y;
+    const dy = row.top - top > 6 ? row.top + 4 - top : 0;
+    const changed: El[] = [];
+    const after = els.map((e) => {
+      const mine = ids.has(e.id);
+      if (!mine && !(dy && e.anchor?.blockId === bid)) return e;
+      const el = translated(e, 0, dy);
+      const held = el.type === 'connector' && el.start.elementId && el.end.elementId;
+      const out = { ...el, anchor: held ? undefined : mine ? { blockId: bid, dy: pinPoint(el, map).y - row.top } : { ...e.anchor!, dy: e.anchor!.dy + dy } } as El;
+      changed.push(out);
+      return out;
+    });
+    setState({ elements: after });
+    sendRaw(upsert(changed));
   }
+
+  /** Undo or redo brought ink back: return it to its drawing, putting the row back first if it's gone. */
+  function bringBack(editor: Editor) {
+    const ids = replayed.current;
+    replayed.current = new Set();
+    if (!ids.size) return;
+    const rows = sketchIds(editor);
+    const known = (bid?: string) => !!bid && (rows.has(bid) || goneRows.current.has(bid));
+    const fixed = new Map<string, El>();
+    for (const e of getState().elements) {
+      if (!ids.has(e.id) || e.layer === 'note') continue;
+      const home = known(e.anchor?.blockId) ? { bid: e.anchor!.blockId!, dy: e.anchor!.dy } : homes.current.get(e.id);
+      if (!home || !known(home.bid)) continue;
+      if (!rows.has(home.bid)) {
+        if (!restoreRow(editor, home.bid, goneRows.current.get(home.bid)!)) continue;
+        goneRows.current.delete(home.bid);
+        rows.add(home.bid);
+      }
+      fixed.set(e.id, { ...e, anchor: { blockId: home.bid, dy: home.dy } } as El);
+      fresh.current.delete(e.id);
+      moved.current.add(e.id);
+    }
+    if (!fixed.size) return;
+    dirty.current = true;
+    setState({ elements: getState().elements.map((e) => fixed.get(e.id) ?? e) });
+    relayout();
+  }
+
+  /** Done with a drawing for now: close the spare room under it. */
+  const tighten = useCallback(() => {
+    if (!active.current) return;
+    active.current = null;
+    makeRoom({ follow: false });
+  }, [makeRoom]);
 
   function slide(editor: Editor, paper: HTMLElement, tops: Map<string, number>, inkY: Map<string, number>) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -190,7 +267,7 @@ export function PageView() {
     pageHooks.attach = (el) => {
       const m = measured.current;
       if (!editorRef.current || !paperRef.current || !m) return el;
-      return zoneOf(el, m, toMap(getState().elements)).in === 'text' ? attachToText(el, editorRef.current, paperRef.current) : el;
+      return el.layer === 'note' && zoneOf(el, m, toMap(getState().elements)).in === 'text' ? attachToText(el, editorRef.current, paperRef.current) : el;
     };
     pageHooks.tap = (p) => {
       const editor = editorRef.current, paper = paperRef.current;
@@ -201,18 +278,28 @@ export function PageView() {
       if (near || Date.now() - lastInk.current < 1200 || p.x < PAPER.margin - 24 || p.x > PAPER.margin + PAPER.column + 24) return false;
       aim(null);
       cursorAt(editor, paper, p.x, p.y);
+      setTimeout(tighten, 0);
       return true;
     };
-    setInkListener((ids) => {
-      if (!ids.length) return;
+    setInkListener((ids, again) => {
+      const editor = editorRef.current;
+      if (!ids.length || !editor) return;
       lastInk.current = Date.now();
-      ids.forEach((id) => fresh.current.add(id));
-      if (wasWriting.current && !waiting().length) aim('resume');
+      const map = toMap(getState().elements), rows = sketchIds(editor);
+      const drew = ids.filter((id) => { const e = map.get(id); return !e || isDrawing(e, rows, map); });
+      if (!drew.length) {
+        // An annotation: nothing moves, and writing picks up where it was.
+        if (!next.current && wasWriting.current) next.current = 'resume';
+        return placeGhost();
+      }
+      for (const id of drew) { fresh.current.add(id); if (again) replayed.current.add(id); }
+      // After the event that finished the stroke, so the canvas has let go of it.
+      setTimeout(() => makeRoom({ quick: true }), 0);
       clearTimeout(roomTimer.current);
       roomTimer.current = setTimeout(() => makeRoom(), 900);
     });
-    return () => { setOpsTransform(null); setInkListener(null); clearTimeout(roomTimer.current); pageHooks.attach = pageHooks.tap = undefined; };
-  }, [aim, makeRoom]);
+    return () => { setOpsTransform(null); setInkListener(null); [roomTimer, ghostTimer, tidyTimer].forEach((t) => clearTimeout(t.current)); pageHooks.attach = pageHooks.tap = undefined; };
+  }, [aim, makeRoom, placeGhost, tighten]);
 
   // Draw, then just type: keys go to the line under the drawing (Esc gives single-key tools back).
   useEffect(() => {
@@ -225,7 +312,8 @@ export function PageView() {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        makeRoom(false);
+        active.current = null;
+        makeRoom({ follow: false });
         wasWriting.current = false;
         aim(null);
         return;
@@ -241,7 +329,9 @@ export function PageView() {
     };
     /** Moves the real cursor to where the ghost one is, making room first if a drawing just finished. */
     const goNext = (editor: Editor) => {
+      inking.current = false;
       if (waiting().length) makeRoom();
+      tighten();
       settle();
       lastInk.current = 0;
       const n = next.current;
@@ -295,14 +385,29 @@ export function PageView() {
     document.fonts?.ready.then(() => relayout());
     // First visit: let the server know where blocks are, so agents can see the page.
     dirty.current = true;
-    const t = setTimeout(() => relayout(), 300);
+    const t = setTimeout(() => { relayout(); makeRoom({ follow: false, still: true }); }, 300);
     return () => { ro.disconnect(); clearTimeout(t); };
-  }, [pageId, relayout]);
+  }, [pageId, relayout, makeRoom]);
 
   const onTextChange = useCallback((local: boolean) => {
     if (local) dirty.current = true;
     requestAnimationFrame(() => relayout());
-  }, [relayout]);
+    if (!local || arranging.current) return;
+    // Editing the text can remove a drawing's row, or copy one without its ink.
+    clearTimeout(tidyTimer.current);
+    tidyTimer.current = setTimeout(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const els = getState().elements.filter((e) => !e.detached), map = toMap(els), rows = sketchIds(editor);
+      const drawn = els.filter((e) => isDrawing(e, rows, map));
+      const used = new Set(drawn.map((e) => rowOf(e, map)));
+      const lost = drawn.filter((e) => e.anchor && !rows.has(rowOf(e, map) ?? '') && !inMargin(elBounds(e, map)));
+      let empty = false;
+      editor.state.doc.forEach((n) => { if (n.type.name === 'sketch' && n.attrs.auto && !used.has(n.attrs.bid)) empty = true; });
+      lost.forEach((e) => fresh.current.add(e.id));
+      if (lost.length || empty) makeRoom({ follow: false });
+    }, 300);
+  }, [relayout, makeRoom]);
 
   if (!page || !pageId) return null;
 
@@ -310,9 +415,13 @@ export function PageView() {
   function onPaperDown(e: React.PointerEvent) {
     const t = e.target as HTMLElement;
     const editor = editorRef.current, paper = paperRef.current;
-    if (!t.closest('.page-ink [data-id], .page-ink [data-handle], .page-ink [data-dot], .style-panel, .editor') && getState().selection.length) setState({ selection: [] });
+    const picked = getState().selection.length > 0;
+    if (picked && !t.closest('.page-ink [data-id], .page-ink [data-handle], .page-ink [data-dot], .style-panel, .editor')) setState({ selection: [] });
     wasWriting.current = !!editor?.isFocused || next.current === 'resume' || (tool !== 'select' && wasWriting.current);
-    if (next.current) aim(null);
+    clearTimeout(ghostTimer.current);
+    if (t.closest('.style-panel, .editor')) return;
+    inking.current = tool !== 'select';
+    if (inking.current) setGhost(null); else aim(null);
     if (tool !== 'select' || e.button !== 0 || !editor || !paper) return;
     settle();
     const o = paper.getBoundingClientRect();
@@ -324,7 +433,15 @@ export function PageView() {
     if (!row && !(bare && y >= (blocks[0]?.top ?? 0) && (below || !t.matches('.ProseMirror')))) return;
     if (t.closest('.sketch-resize')) return;
     e.preventDefault();
+    // Clicking away from a selected shape only lets go of it.
+    if (row && picked) return;
     if (row) cursorAfter(editor, row.dataset.bid!); else cursorAt(editor, paper, x, y);
+  }
+
+  function onPaperUp() {
+    if (tool === 'select') { if (editorRef.current?.isFocused) setTimeout(tighten, 0); return; }
+    clearTimeout(ghostTimer.current);
+    ghostTimer.current = setTimeout(() => { inking.current = false; placeGhost(); }, 950);
   }
 
   return (
@@ -332,10 +449,15 @@ export function PageView() {
       <Detached />
       <div
         ref={paperRef}
-        className={`paper${tool !== 'select' ? ' drawing' : ''}${ghost?.hint ? ' ghosting' : ''}`}
+        className={`paper${tool !== 'select' ? ` drawing on-${layer}` : ''}${ghost?.hint ? ' ghosting' : ''}`}
         style={{ width: PAPER.width, height }}
         onPointerDownCapture={onPaperDown}
-        onFocusCapture={(e) => { if ((e.target as HTMLElement).classList.contains('ProseMirror') && next.current) aim(null); }}
+        onPointerUpCapture={onPaperUp}
+        onFocusCapture={(e) => {
+          if (!(e.target as HTMLElement).classList.contains('ProseMirror')) return;
+          if (next.current) aim(null);
+          if (getState().tool === 'select' && getState().layer !== 'draw') selectTool();
+        }}
       >
         <div className="margin-rule left" style={{ left: PAPER.margin - 24 }} />
         <div className="margin-rule right" style={{ left: PAPER.margin + PAPER.column + 24 }} />

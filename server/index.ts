@@ -426,7 +426,7 @@ function drawInSketch(page: Page, body: { items: DrawItem[]; direction?: 'down' 
     const moved = translated(el, dx, dy) as El;
     const bothBound = moved.type === 'connector' && moved.start.elementId && moved.end.elementId;
     const pinY = moved.type === 'connector' ? moved.start.y : moved.y + Math.min(moved.h / 2, 18);
-    return bothBound ? moved : { ...moved, anchor: { blockId: sketchId, dy: pinY - top + 6 } } as El;
+    return bothBound ? { ...moved, layer: 'draw' } as El : { ...moved, layer: 'draw', anchor: { blockId: sketchId, dy: pinY - top + 6 } } as El;
   });
   if (doc !== page.doc) setDoc(page, doc, 'agent');
   const ops: Op[] = result.ops.map((o) => (o.op === 'upsert' ? { op: 'upsert', element: placed.find((p) => p.id === o.element.id)! } : o));
@@ -498,7 +498,7 @@ function noteInMargin(page: Page, body: { text?: string; blockId?: string; quote
   const inMargin = page.elements.filter((e) => e.type !== 'connector' && e.x + e.w > PAPER.margin + PAPER.column);
   let y = top;
   while (inMargin.some((e) => y < e.y + e.h + 12 && y + h + 12 > e.y)) y += 12;
-  const note = { ...result.created[0], y, anchor: { blockId: bid, dy: y + Math.min(h / 2, 18) - top, markId } } as El;
+  const note = { ...result.created[0], y, layer: 'note', anchor: { blockId: bid, dy: y + Math.min(h / 2, 18) - top, markId } } as El;
   if (doc !== page.doc) setDoc(page, doc, 'agent');
   applyToPage(page, [{ op: 'upsert', element: note }], 'agent');
   agentActivity(page.id, [note.id], 'Agent left a note');

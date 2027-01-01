@@ -195,6 +195,14 @@ kbd { font-family: var(--font); font-size: 11px; opacity: 0.7; margin-left: 4px;
 .tool[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); background: #1f2937; color: #fff; font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none; z-index: 20; }
 
 .pen-panel { position: absolute; left: 66px; top: 50%; transform: translateY(-50%); background: #fff; border-radius: 12px; box-shadow: var(--shadow); padding: 8px; display: grid; grid-template-columns: 1fr; gap: 6px; z-index: 10; }
+.mode-switch { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; background: #fff; border-radius: 11px; box-shadow: var(--shadow); z-index: 10; font-size: 13.5px; white-space: nowrap; }
+.mode-switch button { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; font-weight: 500; color: var(--text-2); }
+.mode-switch button:hover { background: var(--hover); }
+.mode-switch button.on { background: var(--accent-soft); color: var(--accent); }
+.mode-switch button.on.note { background: #fef2f2; color: #dc2626; }
+.mode-switch span { padding: 0 10px 0 8px; font-size: 12.5px; color: var(--text-3); }
+.mode-switch kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+.stage:has(.mode-switch) .toast { bottom: 70px; }
 .divider-v { height: 1px; background: var(--border); margin: 2px 0; }
 .width-btn { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; }
 .width-btn span { border-radius: 50%; display: block; }
@@ -263,7 +271,7 @@ kbd { font-family: var(--font); font-size: 11px; opacity: 0.7; margin-left: 4px;
 @keyframes flash-svg { 0%, 30% { filter: drop-shadow(0 0 4px rgba(139,92,246,.9)); } 100% { filter: none; } }
 
 /* ---- Document page: one sheet you can write and draw on ---- */
-.doc-scroll { position: absolute; inset: 0; overflow: auto; background: #f4f3ef; padding: 0 16px 0 64px; }
+.doc-scroll { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; background: #f4f3ef; padding: 0 16px 0 64px; }
 .paper { position: relative; margin: 28px auto 80px; background: #fff; box-shadow: 0 0 0 1px rgba(15,15,15,.04), 0 2px 10px rgba(15,15,15,.06); border-radius: 6px; }
 .margin-rule { position: absolute; top: 0; bottom: 0; width: 1px; background: #f1efe9; pointer-events: none; }
 .paper.drawing .big-title, .paper.drawing .file-bar { user-select: none; }
@@ -341,9 +349,10 @@ kbd { font-family: var(--font); font-size: 11px; opacity: 0.7; margin-left: 4px;
 .page-ink .style-panel { position: fixed; top: 64px; left: calc(50% + 124px); }
 .page-ink .el-text .text-body { font-family: "Bradley Hand", "Segoe Print", "Comic Sans MS", cursive; }
 
-/* Drawing rows: room made for a drawing. Invisible until you point at them. */
+/* Drawing rows: the lines a drawing owns. Shaded while drawing, otherwise invisible until pointed at. */
 .sketch-block.auto { margin: 0 -12px; background: none; box-shadow: none; transition: box-shadow .15s; }
 .paper:not(.drawing) .sketch-block.auto:hover { box-shadow: inset 0 0 0 1px #efede8; }
+.paper.on-draw .sketch-block.auto { box-shadow: inset 0 0 0 1px #ece9e2; background: radial-gradient(circle, #e7e4dd 1px, transparent 1.2px) 0 0 / 20px 20px #fdfdfc; }
 .sketch-block.auto .sketch-hint, .sketch-block.auto .sketch-resize { display: none; }
 .sketch-block.auto.ProseMirror-selectednode { outline-color: rgba(99,102,241,.2); }
 

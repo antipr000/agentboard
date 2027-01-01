@@ -43,7 +43,7 @@
     "start": "node dist-node/server.js",
     "mcp": "node dist-node/mcp.js",
     "typecheck": "tsc --noEmit",
-    "test": "concurrently -n markdown,files \"tsx test/markdown.test.ts\" \"tsx test/files.test.ts\"",
+    "test": "concurrently -n markdown,files,layers \"tsx test/markdown.test.ts\" \"tsx test/files.test.ts\" \"tsx test/layers.test.ts\"",
     "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

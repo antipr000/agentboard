@@ -37,11 +37,11 @@ function lineAtY(lines: Line[], pos: Map<string, { top: number; height: number }
   return best;
 }
 
-function side(el: El): string {
+function side(el: El, drawing = false): string {
   const cx = el.x + el.w / 2;
   if (cx < PAPER.margin - 8) return 'in the left margin';
   if (el.x > PAPER.margin + PAPER.column - 8) return 'in the right margin';
-  return 'over the text';
+  return drawing ? 'over the drawing' : 'over the text';
 }
 
 export function describeDoc(page: Page): string {
@@ -68,7 +68,7 @@ export function describeDoc(page: Page): string {
     let bid = el.anchor?.blockId;
     if (!bid && el.type === 'connector') bid = map.get(el.start.elementId ?? '')?.anchor?.blockId ?? map.get(el.end.elementId ?? '')?.anchor?.blockId;
     const i = bid !== undefined && lineOf.has(bid) ? lineOf.get(bid)! : lineAtY(lines, pos, elBounds(el, map).y);
-    const target = lines[i]?.node.type === 'sketch' ? sketches : annotations;
+    const target = lines[i]?.node.type === 'sketch' && el.layer !== 'note' ? sketches : annotations;
     target.set(i, [...(target.get(i) ?? []), el]);
   }
 
@@ -80,16 +80,25 @@ export function describeDoc(page: Page): string {
 
   const describeMark = (el: El): string => {
     const words = el.anchor?.markId ? markedText(doc, el.anchor.markId) : '';
-    const about = words ? `around ${q(words)}` : side(el);
+    // An annotation on a drawing: say which shapes it is on.
+    const onDrawing = lines[lineOf.get(el.anchor?.blockId ?? '') ?? -1]?.node.type === 'sketch';
+    const b = elBounds(el, map);
+    const on = !onDrawing || words || el.type === 'connector' ? [] : page.elements.filter((d) => {
+      if (d === el || d.layer === 'note' || d.detached || d.type === 'path' || d.type === 'connector' || d.anchor?.blockId !== el.anchor?.blockId) return false;
+      const w = Math.min(b.x + b.w, d.x + d.w) - Math.max(b.x, d.x), h = Math.min(b.y + b.h, d.y + d.h) - Math.max(b.y - 12, d.y);
+      return w > Math.min(b.w, d.w) * 0.4 && h > 0;
+    });
+    const place = on.length ? `on ${on.map(nameOf).join(', ')} in the drawing` : side(el, onDrawing);
+    const about = words ? `around ${q(words)}` : place;
     const by = el.author === 'agent' ? ' (yours)' : '';
     switch (el.type) {
       case 'path': {
-        if ((el.style.opacity ?? 1) < 1) return words ? `highlighted ${q(words)}${by}` : `highlighter stroke ${side(el)}${by}`;
+        if ((el.style.opacity ?? 1) < 1) return words ? `highlighted ${q(words)}${by}` : `highlighter stroke ${place}${by}`;
         const shape = el.h < 18 && el.w > 30 ? 'underline' : el.w > 24 && el.h > 18 && Math.abs(el.points[0][0] - el.points.at(-1)![0]) < el.w * 0.25 && Math.abs(el.points[0][1] - el.points.at(-1)![1]) < el.h * 0.35 ? 'circle' : 'pen mark';
-        return `${shape} ${words ? (shape === 'underline' ? `under ${q(words)}` : about) : side(el)}${by}`;
+        return `${shape} ${words ? (shape === 'underline' ? `under ${q(words)}` : about) : place}${by}`;
       }
-      case 'sticky': return `note ${side(el)}${words ? ` about ${q(words)}` : ''}: ${q(el.label ?? '')}${el.author === 'agent' ? ' (from you, the agent)' : ''}`;
-      case 'text': return `handwritten-style text ${side(el)}: ${q(el.label ?? '')}${by}`;
+      case 'sticky': return `note ${place}${words ? ` about ${q(words)}` : ''}: ${q(el.label ?? '')}${el.author === 'agent' ? ' (from you, the agent)' : ''}`;
+      case 'text': return `handwritten-style text ${place}: ${q(el.label ?? '')}${by}`;
       case 'connector': return `arrow from ${where(el.start)} to ${where(el.end)}${el.label ? ` labeled ${q(el.label)}` : ''}${by}`;
       case 'component': return `component ${nameOf(el)} ${side(el)}${by}`;
       default: return `${el.type === 'diamond' ? 'diamond' : el.type === 'ellipse' ? 'circle' : 'box'} ${about}${el.label ? ` labeled ${q(el.label)}` : ''}${by}`;
@@ -107,7 +116,6 @@ export function describeDoc(page: Page): string {
     const md = l.md.includes('\n') ? l.md.split('\n').map((x, k) => (k ? '    ' + x : x)).join('\n') : l.md;
     const ln = l.ids.map((id) => fileLine.get(id)).find((x) => x !== undefined);
     L.push(`[${l.bid ?? '-'}]${ln ? ` L${ln}` : ''} ${md || '(empty line)'}`);
-    for (const el of annotations.get(i) ?? []) L.push(`    ✎ [${el.id}] ${describeMark(el)}`);
     const sk = sketches.get(i);
     if (l.node.type === 'sketch') {
       if (!sk?.length) L.push('    (empty sketch area)');
@@ -116,6 +124,7 @@ export function describeDoc(page: Page): string {
         for (const b of body) L.push('    ' + b.replace(/^## /, '▸ '));
       }
     }
+    for (const el of annotations.get(i) ?? []) L.push(`    ✎ [${el.id}] ${describeMark(el)}`);
   });
   if (!lines.length) L.push('(empty page)');
   if (detached.length) {
@@ -222,7 +231,7 @@ export function renderDocSvg(page: Page): { svg: string; width: number; height: 
     return translated(el, at.x + a.mdx - pin.x, at.y + a.mdy - pin.y);
   });
   const map = toMap(els);
-  const ink = els.map((el) => renderElementSvg(el, map)).join('');
+  const ink = [...els.filter((e) => e.layer !== 'note'), ...els.filter((e) => e.layer === 'note')].map((el) => renderElementSvg(el, map)).join('');
   const inkBox = contentBounds(els);
   const height = Math.max(bottom, inkBox ? inkBox.y + inkBox.h : 0) + 80;
   const width = PAPER.width;

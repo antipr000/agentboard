@@ -2,7 +2,7 @@
 
 Pages you and your coding agent (Claude Code, Codex, Cursor) write and draw on together, on your computer.
 
-- **Pages** are like a page in a textbook: Notion-style text in a fixed-width column with margins either side, and one drawing layer over the whole sheet. Circle or underline words, highlight them, scribble in the margin, draw arrows between lines, or sketch a diagram in a sketch area. Every mark is pinned to the text it sits on (to its paragraph, or to the exact words), so it moves with the text when you edit.
+- **Pages** are like a page in a textbook: Notion-style text in a fixed-width column with margins either side, and drawings in between the paragraphs. Switch to annotating to circle or underline words, scribble in the margin or mark up a drawing: annotations sit on top, pinned to the exact words or drawing they're on, and move with them when you edit.
 - **Markdown files** open as pages too. Mark up `PLAN.md` like a printed draft: the text is the file, your ink is saved beside it, and when your agent rewrites the file each mark finds its words again.
 - **Boards** are infinite whiteboards for big diagrams.
 
@@ -74,17 +74,20 @@ To draw, pick a tool (keys work when the cursor isn't in the text; Esc or V goes
 
 Strokes, circles and boxes drawn over words attach to those words. Anything else attaches to the paragraph beside it.
 
-### Draw, then type
+### Draw or annotate
 
-What a stroke becomes depends on where you draw it:
+With a drawing tool picked, a switch at the bottom of the page chooses between two modes. Tab flips it.
 
-| Where | What happens |
-|---|---|
-| Over text | It's an annotation, pinned to those words |
-| In a margin | It's a margin note |
-| In empty space | It gets a row of its own. Text below moves down, and a cursor appears on the line under the drawing |
+| | Draw (the default) | Annotate |
+|---|---|---|
+| What it's for | Sketching as part of the page | Commenting on what's already there |
+| Space | The drawing takes the lines it's on. Text there moves below it | Sits on top. Nothing moves |
+| Follows | Its place between the paragraphs | The exact words or drawing it's on |
+| Pen colour | Dark | Red |
 
-After drawing, just type: the text goes under the drawing, and the pen stays selected so you can keep alternating. Press Esc first if you want a letter key to pick a tool instead. Click (or tap with the pen) anywhere on the page to put the cursor there, including well below the last line. Undoing or erasing a drawing closes its row again.
+The highlighter and margin notes are always annotations. Going back to writing (Esc, or the arrow tool) puts the pen back in Draw.
+
+After drawing, just type: the text goes on the line under the drawing, and the pen stays selected so you can keep alternating. Text never shares a line with a drawing: clicking one, or typing with it selected, puts the cursor underneath. Press Esc first if you want a letter key to pick a tool instead. Click (or tap with the pen) anywhere else to put the cursor there, including well below the last line. Undoing or erasing a drawing gives its lines back.
 
 ## Marking up a markdown file
 

@@ -1,7 +1,7 @@
 // Creating new elements in the browser with sensible defaults.
 import { nanoid } from 'nanoid';
 import { STICKY_COLORS } from '../shared/components';
-import { DEFAULT_STYLE, type ConnectorEl, type El, type ShapeType, type Style } from '../shared/types';
+import { DEFAULT_STYLE, type ConnectorEl, type El, type Layer, type ShapeType, type Style } from '../shared/types';
 import { getState } from './store';
 
 export const MARKDOWN_TEMPLATE = `## Notes
@@ -16,7 +16,15 @@ export const MERMAID_TEMPLATE = `flowchart LR
   B -- no --> D[Reject]
 `;
 
-const base = (style: Partial<Style> = {}) => ({
+/** Which layer of a page a new mark goes on. Highlights and margin notes are always annotations. */
+function layerFor(annotates = false): { layer?: Layer } {
+  const s = getState();
+  return s.kind === 'doc' ? { layer: annotates ? 'note' : s.layer } : {};
+}
+const annotating = () => getState().kind === 'doc' && getState().layer === 'note';
+
+const base = (style: Partial<Style> = {}, annotates = false) => ({
+  ...layerFor(annotates),
   id: nanoid(8),
   author: 'user' as const,
   updatedAt: Date.now(),
@@ -30,13 +38,15 @@ export function newShape(type: ShapeType, x: number, y: number, w: number, h: nu
     : type === 'sticky' ? { fill: STICKY_COLORS[0], stroke: 'none', align: 'left', fontSize: 16 }
     : type === 'frame' ? { fill: '#f8fafc', stroke: '#94a3b8', strokeWidth: 1.5 }
     : { ...last.shape };
-  return { ...base(style), type, x, y, w, h, label: '' } as El;
+  // An annotation mustn't hide what it is about.
+  if (annotating() && type !== 'sticky') Object.assign(style, type === 'text' ? { textColor: getState().notePen.color } : { fill: 'none', stroke: getState().notePen.color, textColor: getState().notePen.color });
+  return { ...base(style, type === 'sticky'), type, x, y, w, h, label: '' } as El;
 }
 
 export function newConnector(x: number, y: number, arrow: boolean, startId?: string): ConnectorEl {
   const last = getState().lastStyle.connector ?? {};
   return {
-    ...base({ stroke: '#475569', ...last }),
+    ...base({ stroke: '#475569', ...last, ...(annotating() ? { stroke: getState().notePen.color } : {}) }),
     type: 'connector',
     x: 0, y: 0, w: 0, h: 0,
     start: { x, y, elementId: startId },
@@ -60,9 +70,10 @@ export function newMermaid(x: number, y: number, source = MERMAID_TEMPLATE): El 
 }
 
 export function newPath(x: number, y: number, highlighter = false): El {
-  const { pen, highlighter: hl } = getState();
+  const { highlighter: hl } = getState();
+  const pen = annotating() ? getState().notePen : getState().pen;
   const style = highlighter ? { stroke: hl.color, strokeWidth: hl.width, opacity: 0.38 } : { stroke: pen.color, strokeWidth: pen.width };
-  return { ...base(style), type: 'path', x, y, w: 0, h: 0, points: [] };
+  return { ...base(style, highlighter), type: 'path', x, y, w: 0, h: 0, points: [] };
 }
 
 /** Width a text element needs for its longest line. */
@@ -76,7 +87,7 @@ export function measureText(text: string, fontSize: number, bold = false): numbe
 export function cloneElements(els: El[], dx: number, dy: number): El[] {
   const ids = new Map(els.map((e) => [e.id, nanoid(8)]));
   return els.map((e) => {
-    const copy: El = { ...structuredClone(e), id: ids.get(e.id)!, author: 'user', updatedAt: Date.now() };
+    const copy: El = { ...layerFor(), ...structuredClone(e), id: ids.get(e.id)!, author: 'user', updatedAt: Date.now() };
     if (copy.type === 'connector') {
       for (const which of ['start', 'end'] as const) {
         const ep = copy[which];

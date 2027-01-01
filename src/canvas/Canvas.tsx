@@ -7,7 +7,7 @@ import {
 import { PAPER, type ConnectorEl, type El, type PathEl, type ShapeType } from '../../shared/types';
 import { cloneElements, measureText, newComponent, newConnector, newMarkdown, newMermaid, newPath, newShape } from '../factory';
 import {
-  commit, deleteSelection, endGesture, fitCamera, getState, preview, redo, setState, undo, upsert, useStore, type Tool,
+  commit, deleteSelection, endGesture, fitCamera, getState, preview, redo, selectTool, setState, toggleLayer, undo, upsert, useStore, type Tool,
 } from '../store';
 import { Editor, setInitialText } from './Editor';
 import { ElementView } from './ElementView';
@@ -34,6 +34,7 @@ const PAGE_SHORTCUTS: Record<string, Tool> = {
   v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', r: 'rect', o: 'ellipse', d: 'diamond',
   a: 'arrow', l: 'line', t: 'text', s: 'sticky',
 };
+
 
 const DEFAULT_SIZES: Record<string, [number, number]> = { rect: [170, 80], ellipse: [150, 90], diamond: [170, 110], frame: [520, 340] };
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -63,6 +64,9 @@ function resizeBox(o: Box, handle: string, p: Pt, keepRatio: boolean): Box {
 /** Marks set aside because their text is gone aren't on the page. */
 const onPage = (els: El[]) => (els.some((e) => e.detached) ? els.filter((e) => !e.detached) : els);
 
+/** Annotations go above drawings, whatever order they were made in. */
+const layered = (els: El[]) => (els.some((e) => e.layer === 'note') ? [...els.filter((e) => e.layer !== 'note'), ...els.filter((e) => e.layer === 'note')] : els);
+
 const isTyping = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
@@ -83,7 +87,7 @@ function withFrameContents(ids: string[], els: El[]): string[] {
 export function Canvas({ mode = 'board' }: { mode?: 'board' | 'page' }) {
   const page = mode === 'page';
   const allElements = useStore((s) => s.elements);
-  const elements = useMemo(() => onPage(allElements), [allElements]);
+  const elements = useMemo(() => layered(onPage(allElements)), [allElements]);
   const camera = useStore((s) => s.camera);
   const tool = useStore((s) => s.tool);
   const selection = useStore((s) => s.selection);
@@ -169,7 +173,7 @@ export function Canvas({ mode = 'board' }: { mode?: 'board' | 'page' }) {
       if (!page && mod && e.key === '0') { e.preventDefault(); zoomTo(1); return; }
       if (!page && e.shiftKey && e.key === '!') { setState({ camera: fitCamera(st.elements, viewportSize()) }); return; }
       if (mod) return;
-      if (e.key === 'Escape') { setState({ selection: [], tool: 'select', libraryOpen: false }); return; }
+      if (e.key === 'Escape') { setState({ selection: [] }); selectTool(); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); return; }
       if (e.key === 'Enter' && st.selection.length === 1) { e.preventDefault(); startEditing(st.selection[0]); return; }
       if (e.key.startsWith('Arrow') && st.selection.length) {
@@ -190,8 +194,11 @@ export function Canvas({ mode = 'board' }: { mode?: 'board' | 'page' }) {
           return;
         }
       }
+      // Not a letter: right after a drawing, letters are typed under it.
+      if (page && e.key === 'Tab' && !e.altKey && (st.tool !== 'select' || st.layer === 'note')) { e.preventDefault(); toggleLayer(); return; }
       const t = (page ? PAGE_SHORTCUTS : SHORTCUTS)[e.key.toLowerCase()];
-      if (t) setState({ tool: t, selection: t === 'select' ? st.selection : [] });
+      if (t === 'select') selectTool();
+      else if (t) setState({ tool: t, selection: [] });
     };
     const onUp = (e: KeyboardEvent) => { if (e.key === ' ') { space.current = false; setPanning(false); } };
     window.addEventListener('keydown', onKey);
@@ -385,6 +392,8 @@ export function Canvas({ mode = 'board' }: { mode?: 'board' | 'page' }) {
     const d = drag.current;
     if (d?.kind !== 'erase') return;
     const hit = document.elementFromPoint(cx, cy)?.closest('[data-id]')?.getAttribute('data-id');
+    // In annotation mode the eraser leaves the page underneath alone.
+    if (page && getState().layer === 'note' && hit && map.get(hit)?.layer === 'draw') return;
     if (hit && !d.ids.has(hit)) {
       d.ids.add(hit);
       setErasing(new Set(d.ids));

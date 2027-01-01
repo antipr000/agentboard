@@ -32,6 +32,8 @@ export interface Anchor {
   mdy?: number;
 }
 
+export type Layer = 'draw' | 'note';
+
 interface Base {
   id: string;
   type: ElementType;
@@ -44,6 +46,11 @@ interface Base {
   author: Author;
   updatedAt: number;
   anchor?: Anchor;
+  /**
+   * Document pages. draw: part of the page, in a row of its own that text never shares.
+   * note: an annotation on top of the text and drawings. Missing on marks made before there were layers.
+   */
+  layer?: Layer;
   /** The text this mark was on is gone from the file. It is kept aside, not drawn, until it's put back. */
   detached?: { text: string };
 }

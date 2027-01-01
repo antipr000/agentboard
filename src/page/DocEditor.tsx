@@ -1,5 +1,6 @@
 // The Notion-style text of a page: blocks, markdown shortcuts and a "/" menu.
 import type { Editor } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
 import { Code } from '@tiptap/extension-code';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Placeholder } from '@tiptap/extensions';
@@ -11,7 +12,9 @@ import {
 import { useEffect, useRef, useState, type ComponentType, type MutableRefObject } from 'react';
 import { emptyDoc } from '../../shared/doc';
 import { MERMAID_TEMPLATE } from '../factory';
-import { getState, queueDoc, setState, useStore } from '../store';
+import { commit, getState, queueDoc, setState, toggleLayer, useStore } from '../store';
+import { toMap } from '../../shared/geometry';
+import { cursorAfter, rowOf } from './room';
 import { BlockIds, InkAnchor, Mermaid, RawBlock, Sketch } from './extensions';
 
 interface SlashItem { title: string; hint: string; icon: ComponentType<{ size?: number }>; keys: string; run: (e: Editor) => void }
@@ -30,6 +33,44 @@ const SLASH: SlashItem[] = [
   { title: 'Sketch area', hint: 'Room to draw a diagram', icon: PenTool, keys: 'sketch draw diagram canvas whiteboard', run: (e) => e.chain().insertContent([{ type: 'sketch', attrs: { height: 340 } }, { type: 'paragraph' }]).run() },
   { title: 'Mermaid diagram', hint: 'Diagram from text', icon: Workflow, keys: 'mermaid flowchart sequence diagram', run: (e) => e.chain().insertContent([{ type: 'mermaid', attrs: { source: MERMAID_TEMPLATE } }, { type: 'paragraph' }]).run() },
 ];
+
+/** Drawings can't be written on: typing with one selected goes under it, and Backspace won't pull text onto it. */
+function drawingKeys(ed: Editor, e: KeyboardEvent): boolean {
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  const { selection: sel, doc } = ed.state;
+  const node = (sel as { node?: typeof doc }).node;
+  if (node?.type.name === 'sketch') {
+    const bid = node.attrs.bid as string;
+    if (e.key === 'Enter' || e.key.length === 1) {
+      cursorAfter(ed, bid);
+      if (e.key.length === 1) ed.view.dispatch(ed.state.tr.insertText(e.key));
+      return true;
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      const els = getState().elements, map = toMap(els);
+      const ink = els.filter((x) => rowOf(x, map) === bid);
+      cursorAfter(ed, bid);
+      // An automatic row closes once its ink is gone; a sketch area is removed here.
+      ed.state.doc.forEach((n, pos) => { if (n.attrs.bid === bid && !n.attrs.auto) ed.view.dispatch(ed.state.tr.delete(pos, pos + n.nodeSize)); });
+      if (ink.length) commit(ink.map((x) => ({ op: 'delete', id: x.id })));
+      return true;
+    }
+    return false;
+  }
+  if (e.key === 'Backspace' && sel.empty && sel.$from.parentOffset === 0 && sel.$from.depth === 1) {
+    const at = sel.$from.before(1);
+    if (doc.resolve(at).nodeBefore?.type.name !== 'sketch' || sel.$from.parent.type.name !== 'paragraph') return false;
+    // On an empty line, go back to the text above the drawing; otherwise stay put.
+    if (sel.$from.parent.content.size === 0) {
+      const above = at - doc.resolve(at).nodeBefore!.nodeSize;
+      const tr = ed.state.tr;
+      if (sel.$from.after(1) < doc.content.size) tr.delete(at, sel.$from.after(1));
+      if (above > 0) ed.view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(above), -1)).scrollIntoView());
+    }
+    return true;
+  }
+  return false;
+}
 
 interface Slash { from: number; query: string; index: number; x: number; y: number }
 
@@ -80,7 +121,9 @@ export function DocEditor({ editorRef, paperRef, onChange }: {
         const s = slashRef.current;
         // Esc leaves the text so single-key drawing tools (P, H, E...) work.
         if (!s && event.key === 'Escape') { (_view.dom as HTMLElement).blur(); return true; }
-        if (!s) return false;
+        // With a pen picked up, Tab switches between drawing and annotating (in a list it still indents).
+        if (!s && event.key === 'Tab' && getState().tool !== 'select' && _view.state.selection.$from.depth === 1) { toggleLayer(); return true; }
+        if (!s) return editorRef.current ? drawingKeys(editorRef.current, event) : false;
         const list = itemsRef.current;
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           const d = event.key === 'ArrowDown' ? 1 : -1;

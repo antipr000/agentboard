@@ -41,7 +41,7 @@ function ensureServer(): Promise<void> {
       await new Promise((r) => setTimeout(r, 250));
       if (await health()) return;
     }
-    throw new Error(`Could not start the AgentBoard server on port ${PORT}. Start it yourself with "npx @antipr000/agentboard" (or "npm start" in a checkout).`);
+    throw new Error(`Could not start the AgentBoard server on port ${PORT}. Start it yourself with "npx @soham1234/agentboard" (or "npm start" in a checkout).`);
   })().finally(() => { starting = null; });
   return starting;
 }

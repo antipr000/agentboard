@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { setState } from '../store';
 
 export function ConnectModal() {
-  const [command, setCommand] = useState(['npx', '-y', '@antipr000/agentboard', 'mcp']);
+  const [command, setCommand] = useState(['npx', '-y', '@soham1234/agentboard', 'mcp']);
   const [tab, setTab] = useState<'claude' | 'cursor' | 'codex'>('claude');
   useEffect(() => { fetch('/api/health').then((r) => r.json()).then((h) => h.mcpCommand && setCommand(h.mcpCommand)); }, []);
 

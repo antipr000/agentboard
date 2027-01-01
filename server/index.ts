@@ -299,7 +299,7 @@ const MCP_PATH = [path.join(here, 'mcp.js'), path.join(here, '../dist-node/mcp.j
   ?? path.resolve(here, '../dist-node/mcp.js');
 
 // Installed from npm, agents run it by package name; from a checkout, by path.
-const MCP_COMMAND = here.includes(`${path.sep}node_modules${path.sep}`) ? ['npx', '-y', '@antipr000/agentboard', 'mcp'] : ['node', MCP_PATH];
+const MCP_COMMAND = here.includes(`${path.sep}node_modules${path.sep}`) ? ['npx', '-y', '@soham1234/agentboard', 'mcp'] : ['node', MCP_PATH];
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, name: 'agentboard', port: PORT, dataDir: DATA_DIR, mcpCommand: MCP_COMMAND, ui: Boolean(DIST) }));
 

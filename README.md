@@ -13,8 +13,8 @@ The agent reads a page top to bottom with each of your marks listed under the li
 You need Node 22, 24, or 26 and newer.
 
 ```bash
-npx @antipr000/agentboard             # start it and open the browser
-npx @antipr000/agentboard PLAN.md     # mark up a markdown file
+npx @soham1234/agentboard             # start it and open the browser
+npx @soham1234/agentboard PLAN.md     # mark up a markdown file
 ```
 
 Boards are saved as JSON in `~/.agentboard/pages/` (change it with `AGENTBOARD_DIR`). The port is `AGENTBOARD_PORT` (default 7420). The server only listens on 127.0.0.1.
@@ -26,13 +26,13 @@ Your agent runs AgentBoard's MCP server, which starts the board by itself if it 
 Claude Code:
 
 ```bash
-claude mcp add agentboard --scope user -- npx -y @antipr000/agentboard mcp
+claude mcp add agentboard --scope user -- npx -y @soham1234/agentboard mcp
 ```
 
 Cursor (`~/.cursor/mcp.json`):
 
 ```json
-{ "mcpServers": { "agentboard": { "command": "npx", "args": ["-y", "@antipr000/agentboard", "mcp"] } } }
+{ "mcpServers": { "agentboard": { "command": "npx", "args": ["-y", "@soham1234/agentboard", "mcp"] } } }
 ```
 
 Codex (`~/.codex/config.toml`):
@@ -40,7 +40,7 @@ Codex (`~/.codex/config.toml`):
 ```toml
 [mcp_servers.agentboard]
 command = "npx"
-args = ["-y", "@antipr000/agentboard", "mcp"]
+args = ["-y", "@soham1234/agentboard", "mcp"]
 ```
 
 The app's **Connect an agent** button shows these too.
